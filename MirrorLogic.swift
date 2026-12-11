@@ -404,3 +404,163 @@ func pgmFrameSignature(bytes: UnsafeRawBufferPointer, width: Int, height: Int, b
     }
     return hash
 }
+
+// MARK: - 1.5 手機外框與背景
+
+// 外框顏色。off 代表不畫外框，畫面跟以前一樣撐滿視窗。
+enum DeviceFrameStyle: String, CaseIterable, Identifiable {
+    case off, black, silver, white
+    static let defaultsKey = "DeviceFrameStyle"
+    var id: String { rawValue }
+    var title: String {
+        switch self {
+        case .off: return localizedText("No Frame")
+        case .black: return localizedText("Black Frame")
+        case .silver: return localizedText("Silver Frame")
+        case .white: return localizedText("White Frame")
+        }
+    }
+    // 灰階亮度；off 沒有顏色。
+    var gray: CGFloat? {
+        switch self {
+        case .off: return nil
+        case .black: return 0.08
+        case .silver: return 0.78
+        case .white: return 0.96
+        }
+    }
+    static func stored(in defaults: UserDefaults = .standard) -> DeviceFrameStyle {
+        defaults.string(forKey: defaultsKey).flatMap(DeviceFrameStyle.init(rawValue:)) ?? .off
+    }
+}
+
+// 外框四周的背景。只有開外框時才看得到。green 是 OBS 去背用的綠幕色 #00B140。
+enum FrameBackground: String, CaseIterable, Identifiable {
+    case black, gray, white, green
+    static let defaultsKey = "FrameBackground"
+    var id: String { rawValue }
+    var title: String {
+        switch self {
+        case .black: return localizedText("Black Background")
+        case .gray: return localizedText("Gray Background")
+        case .white: return localizedText("White Background")
+        case .green: return localizedText("Green Screen Background")
+        }
+    }
+    var rgb: (red: CGFloat, green: CGFloat, blue: CGFloat) {
+        switch self {
+        case .black: return (0, 0, 0)
+        case .gray: return (0.2, 0.2, 0.2)
+        case .white: return (1, 1, 1)
+        case .green: return (0, 177.0 / 255, 64.0 / 255)
+        }
+    }
+    static func stored(in defaults: UserDefaults = .standard) -> FrameBackground {
+        defaults.string(forKey: defaultsKey).flatMap(FrameBackground.init(rawValue:)) ?? .black
+    }
+}
+
+// 外框厚度、外框外的留白、畫面圓角，都用畫面短邊的比例表示，視窗大小改變時比例不變。
+let deviceFrameBezelRatio: CGFloat = 0.045
+let deviceFramePaddingRatio: CGFloat = 0.07
+
+// iPhone 長寬比約 2.2，圓角大；iPad 長寬比約 1.4，圓角小。擷取卡的 16:9 內容也算手機比例以外的情況。
+func deviceFrameScreenRadiusRatio(content: CGSize) -> CGFloat {
+    let long = max(content.width, content.height), short = min(content.width, content.height)
+    guard short > 0 else { return 0 }
+    return long / short >= 1.9 ? 0.12 : 0.04
+}
+
+// 開外框時視窗要用的比例：畫面加上兩側外框與留白。
+func deviceFrameOuterSize(content: CGSize) -> CGSize {
+    guard content.width > 0, content.height > 0 else { return .zero }
+    let edge = min(content.width, content.height) * (deviceFrameBezelRatio + deviceFramePaddingRatio)
+    return CGSize(width: content.width + edge * 2, height: content.height + edge * 2)
+}
+
+struct DeviceFrameLayout: Equatable {
+    var screen: CGRect
+    var bezel: CGRect
+    var screenRadius: CGFloat
+    var bezelRadius: CGFloat
+}
+
+// 把「畫面＋外框＋留白」等比放進 bounds 正中央，回傳畫面與外框的位置。
+func deviceFrameLayout(content: CGSize, in bounds: CGRect) -> DeviceFrameLayout? {
+    let outer = deviceFrameOuterSize(content: content)
+    guard outer.width > 0, outer.height > 0, bounds.width > 0, bounds.height > 0 else { return nil }
+    let k = min(bounds.width / outer.width, bounds.height / outer.height)
+    let w = content.width * k, h = content.height * k
+    let screen = CGRect(x: bounds.midX - w / 2, y: bounds.midY - h / 2, width: w, height: h)
+    let short = min(w, h)
+    let bezel = short * deviceFrameBezelRatio
+    let radius = short * deviceFrameScreenRadiusRatio(content: content)
+    return DeviceFrameLayout(screen: screen, bezel: screen.insetBy(dx: -bezel, dy: -bezel),
+                             screenRadius: radius, bezelRadius: radius + bezel)
+}
+
+// MARK: - 1.5 手機鎖定或休眠提示
+
+// 超過這麼久沒有收到影格，或畫面一直是全黑，就顯示提示。實機的門檻還沒驗收。
+let mirrorStoppedHintDelay: TimeInterval = 5
+let mirrorDarkHintDelay: TimeInterval = 5
+// 全黑的門檻比黑邊偵測（40）低很多：iOS 深色模式的底色 #1C1C1E 是 28，不能算成休眠。
+let mirrorDarkThreshold: UInt8 = 12
+// 重新設定後的這段時間內，舊裝置還在路上的影格不算數，避免把它當成新裝置的第一張畫面。
+let mirrorSignalSettleTime: TimeInterval = 0.3
+let mirrorSignalHintKey = "ShowLockHint"
+
+// 時間用 CACurrentMediaTime 這類單調遞增的秒數，由呼叫端傳入。
+struct MirrorSignalWatch: Equatable {
+    var lastFrame: TimeInterval?
+    var darkSince: TimeInterval?
+    var ignoreBefore: TimeInterval = 0
+
+    init(resetAt time: TimeInterval? = nil) {
+        if let time { ignoreBefore = time + mirrorSignalSettleTime }
+    }
+
+    // dark 為 nil 代表這張沒有檢查亮度，維持原本的判斷。
+    mutating func noteFrame(at time: TimeInterval, dark: Bool?) {
+        guard time >= ignoreBefore else { return }
+        lastFrame = time
+        guard let dark else { return }
+        darkSince = dark ? (darkSince ?? time) : nil
+    }
+
+    // 還沒收到任何影格時不提示：那是連線問題，由連線畫面處理。
+    func showsHint(now: TimeInterval) -> Bool {
+        guard let lastFrame else { return false }
+        if now - lastFrame > mirrorStoppedHintDelay { return true }
+        if let darkSince, now - darkSince > mirrorDarkHintDelay { return true }
+        return false
+    }
+}
+
+// BGRA 影格是否整張都暗。抽樣 32×32 個點，任一點最亮通道超過門檻就算有內容。
+// 寬高或緩衝不足時回傳 nil（不判斷）。
+func frameLooksDark(bytes: UnsafeRawBufferPointer, width: Int, height: Int, bytesPerRow: Int, threshold: UInt8 = mirrorDarkThreshold) -> Bool? {
+    guard width > 0, height > 0, bytesPerRow >= width * 4 else { return nil }
+    let needed = (height - 1) * bytesPerRow + width * 4
+    guard bytes.count >= needed else { return nil }
+    let samples = 32
+    for row in 0..<samples {
+        let y = (row * 2 + 1) * height / (samples * 2)
+        for column in 0..<samples {
+            let x = (column * 2 + 1) * width / (samples * 2)
+            let offset = y * bytesPerRow + x * 4
+            if max(bytes[offset], bytes[offset + 1], bytes[offset + 2]) > threshold { return false }
+        }
+    }
+    return true
+}
+
+// MARK: - 1.5 鏡像視窗置頂
+
+// 只影響 iPhone／iPad／擷取卡的鏡像視窗。Android 的置頂存在 AndroidWindowOptions。
+let mirrorWindowOnTopKey = "MirrorWindowOnTop"
+
+struct FrameAppearance: Equatable {
+    var style: DeviceFrameStyle = .off
+    var background: FrameBackground = .black
+}

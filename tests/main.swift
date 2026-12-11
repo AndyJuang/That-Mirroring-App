@@ -268,4 +268,72 @@ expect(pgmTestSignature(stallPixels, width: 2, height: 2, bytesPerRow: 12) == pg
 expect(pgmTestSignature(stallPixels, width: 2, height: 2, bytesPerRow: 12) != pgmTestSignature(stallPixelsChanged, width: 2, height: 2, bytesPerRow: 12), "a changed pixel changes the signature")
 expect(pgmTestSignature(stallPixels, width: 0, height: 2, bytesPerRow: 12) == nil, "empty frame has no signature")
 expect(pgmTestSignature([UInt8](repeating: 1, count: 4), width: 2, height: 2, bytesPerRow: 12) == nil, "short buffer has no signature")
+
+// 1.5 手機外框
+expect(DeviceFrameStyle.stored(in: defaults) == .off, "frame is off by default")
+defaults.set("silver", forKey: DeviceFrameStyle.defaultsKey)
+expect(DeviceFrameStyle.stored(in: defaults) == .silver, "stored frame style is read back")
+defaults.set("gold", forKey: DeviceFrameStyle.defaultsKey)
+expect(DeviceFrameStyle.stored(in: defaults) == .off, "unknown frame style falls back to off")
+expect(FrameBackground.stored(in: defaults) == .black, "background is black by default")
+defaults.set("green", forKey: FrameBackground.defaultsKey)
+expect(FrameBackground.stored(in: defaults) == .green, "stored background is read back")
+let green = FrameBackground.green.rgb
+expect(green.red == 0 && abs(green.green - 177.0 / 255) < 0.0001 && abs(green.blue - 64.0 / 255) < 0.0001, "green screen is #00B140")
+expect(DeviceFrameStyle.off.gray == nil && DeviceFrameStyle.allCases.filter { $0 != .off }.allSatisfy { $0.gray != nil }, "only off has no frame color")
+expect(deviceFrameOuterSize(content: .zero) == .zero, "no content, no outer size")
+let phone = CGSize(width: 1179, height: 2556)
+let outer = deviceFrameOuterSize(content: phone)
+let edge = 1179 * (deviceFrameBezelRatio + deviceFramePaddingRatio)
+expect(abs(outer.width - (1179 + edge * 2)) < 0.001 && abs(outer.height - (2556 + edge * 2)) < 0.001, "outer size adds bezel and padding on every side")
+let frameBounds = CGRect(x: 0, y: 0, width: outer.width / 2, height: outer.height / 2)
+let layout = deviceFrameLayout(content: phone, in: frameBounds)!
+expect(abs(layout.screen.width / layout.screen.height - phone.width / phone.height) < 0.0001, "screen keeps the phone aspect ratio")
+expect(abs(layout.screen.midX - frameBounds.midX) < 0.001 && abs(layout.screen.midY - frameBounds.midY) < 0.001, "screen is centred")
+expect(frameBounds.contains(layout.bezel), "bezel fits in the window")
+expect(layout.bezel.contains(layout.screen) && layout.bezel.width > layout.screen.width, "bezel surrounds the screen")
+expect(abs(layout.bezelRadius - layout.screenRadius - (layout.bezel.width - layout.screen.width) / 2) < 0.001, "bezel corner follows the screen corner")
+let frameWide = CGRect(x: 0, y: 0, width: 4000, height: 500)
+let wideLayout = deviceFrameLayout(content: phone, in: frameWide)!
+expect(frameWide.contains(wideLayout.bezel) && abs(wideLayout.screen.midX - 2000) < 0.001, "frame fits a much wider window")
+expect(deviceFrameLayout(content: phone, in: .zero) == nil && deviceFrameLayout(content: .zero, in: frameBounds) == nil, "empty sizes have no layout")
+expect(deviceFrameScreenRadiusRatio(content: phone) > deviceFrameScreenRadiusRatio(content: CGSize(width: 1640, height: 2360)), "iPhone corners are rounder than iPad corners")
+expect(deviceFrameScreenRadiusRatio(content: CGSize(width: 2556, height: 1179)) == deviceFrameScreenRadiusRatio(content: phone), "rotation keeps the corner radius")
+expect(deviceFrameScreenRadiusRatio(content: .zero) == 0, "no content, no radius")
+
+// 1.5 鎖定或休眠提示
+var watch = MirrorSignalWatch()
+expect(!watch.showsHint(now: 100), "no hint before the first frame")
+watch.noteFrame(at: 10, dark: false)
+expect(!watch.showsHint(now: 10 + mirrorStoppedHintDelay), "no hint right at the stop delay")
+expect(watch.showsHint(now: 10 + mirrorStoppedHintDelay + 0.1), "hint after frames stop")
+watch.noteFrame(at: 20, dark: true)
+watch.noteFrame(at: 21, dark: nil)
+expect(watch.darkSince == 20, "unchecked frames keep the dark start time")
+watch.noteFrame(at: 22, dark: true)
+expect(watch.darkSince == 20, "later dark frames keep the first dark time")
+expect(!watch.showsHint(now: 20 + mirrorDarkHintDelay), "no hint right at the dark delay")
+expect(watch.showsHint(now: 20 + mirrorDarkHintDelay + 0.1), "hint after a dark picture lasts")
+watch.noteFrame(at: 24, dark: false)
+expect(watch.darkSince == nil && !watch.showsHint(now: 24.5), "a bright frame clears the hint")
+func darkTest(_ bytes: [UInt8], width: Int, height: Int, bytesPerRow: Int) -> Bool? {
+    bytes.withUnsafeBytes { frameLooksDark(bytes: $0, width: width, height: height, bytesPerRow: bytesPerRow) }
+}
+var darkPixels = [UInt8](repeating: 8, count: 64 * 4 * 64)
+for i in stride(from: 3, to: darkPixels.count, by: 4) { darkPixels[i] = 255 }
+expect(darkTest(darkPixels, width: 64, height: 64, bytesPerRow: 256) == true, "noise under the threshold is dark")
+var brightPixels = darkPixels
+let sampleOffset = (1 * 64 / 64) * 256 + (1 * 64 / 64) * 4
+brightPixels[sampleOffset + 1] = 200
+expect(darkTest(brightPixels, width: 64, height: 64, bytesPerRow: 256) == false, "one bright sampled pixel is content")
+expect(darkTest(darkPixels, width: 0, height: 64, bytesPerRow: 256) == nil, "empty frame is not judged")
+let darkModePixels = [UInt8](repeating: 28, count: 64 * 4 * 64)
+expect(darkTest(darkModePixels, width: 64, height: 64, bytesPerRow: 256) == false, "iOS dark mode background #1C1C1E is not asleep")
+var settled = MirrorSignalWatch(resetAt: 50)
+settled.noteFrame(at: 50 + mirrorSignalSettleTime / 2, dark: true)
+expect(settled.lastFrame == nil && settled.darkSince == nil, "frames right after a reset are ignored")
+expect(!settled.showsHint(now: 70), "ignored frames never start the hint")
+settled.noteFrame(at: 50 + mirrorSignalSettleTime, dark: false)
+expect(settled.lastFrame == 50 + mirrorSignalSettleTime, "frames after the settle time count")
+expect(darkTest([UInt8](repeating: 0, count: 16), width: 64, height: 64, bytesPerRow: 256) == nil, "short buffer is not judged")
 print("\(assertions) assertions passed")
