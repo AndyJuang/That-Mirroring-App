@@ -90,9 +90,9 @@
 "No Frame" = "不顯示外框";
 "Black Frame" = "黑色外框";
 "Silver Frame" = "銀色外框";
-"White Frame" = "白色外框";
+"Rounded Corners Only" = "只有圓角（不畫機身）";
 "Black Background" = "黑色背景";
-"Gray Background" = "灰色背景";
+"Gray Background" = "深灰背景";
 "White Background" = "白色背景";
 "Green Screen Background" = "綠幕背景（去背用）";
 "No new picture. The phone may be locked or asleep. Unlock it to continue." = "沒有新畫面。手機可能已鎖定或進入休眠，解鎖後就會恢復。";

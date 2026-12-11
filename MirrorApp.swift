@@ -15,7 +15,7 @@ struct ThatMirroringApp: App {
     @AppStorage("AutoCropBlackBars") private var autoCropBlackBars: Bool = true
     @AppStorage(mirrorWindowOnTopKey) private var mirrorWindowOnTop: Bool = false
     @AppStorage(DeviceFrameStyle.defaultsKey) private var deviceFrame: DeviceFrameStyle = .off
-    @AppStorage(FrameBackground.defaultsKey) private var frameBackground: FrameBackground = .black
+    @AppStorage(FrameBackground.defaultsKey) private var frameBackground: FrameBackground = .gray
     @AppStorage(mirrorSignalHintKey) private var showLockHint: Bool = true
     @State private var appLanguage = AppLanguageSetting.stored()
     
@@ -266,7 +266,7 @@ struct ContentView: View {
     @AppStorage("SelectedAnimation") private var selectedAnimation: AnimationType = .cursor
     @AppStorage(mirrorWindowOnTopKey) private var mirrorWindowOnTop: Bool = false
     @AppStorage(DeviceFrameStyle.defaultsKey) private var deviceFrame: DeviceFrameStyle = .off
-    @AppStorage(FrameBackground.defaultsKey) private var frameBackground: FrameBackground = .black
+    @AppStorage(FrameBackground.defaultsKey) private var frameBackground: FrameBackground = .gray
     @ViewState private var taps: [TapData] = []
     @ViewState private var showAudioHint = false
     @ViewState private var audioHintToken = UUID()
@@ -1094,8 +1094,12 @@ class CroppingPreviewLayer: CALayer {
     private(set) var preview = AVCaptureVideoPreviewLayer()
     // 實際顯示的影像層：內容是 IOSurface，視窗擷取（Meet／Zoom 分享視窗）看得到。
     private(set) var frameLayer = CALayer()
-    // 開外框時：bezelLayer 是手機外框，clipLayer 把畫面裁成圓角。沒開外框時 clipLayer 等於整個容器、沒有圓角。
+    // 開外框時：bezelLayer 是機身並投下陰影，裡面依序是金屬邊（rimLayer）與黑色玻璃邊（glassLayer）；
+    // clipLayer 把畫面裁成圓角。minimal 只有 bezelLayer 的陰影，沒有金屬邊與玻璃邊。
+    // 沒開外框時 clipLayer 等於整個容器、沒有圓角。
     private(set) var bezelLayer = CALayer()
+    private(set) var rimLayer = CAGradientLayer()
+    private(set) var glassLayer = CALayer()
     private(set) var clipLayer = CALayer()
     var appearance = FrameAppearance() {
         didSet {
@@ -1125,6 +1129,20 @@ class CroppingPreviewLayer: CALayer {
         preview.isHidden = true
         bezelLayer.isHidden = true
         bezelLayer.cornerCurve = .continuous
+        // 機身本身透明：陰影由 shadowPath 決定，不需要底色；底色會在銀框邊緣透出一圈黑線。
+        bezelLayer.backgroundColor = NSColor.clear.cgColor
+        bezelLayer.shadowColor = NSColor.black.cgColor
+        rimLayer.cornerCurve = .continuous
+        rimLayer.masksToBounds = true
+        // CALayer 以左下角為原點：y = 1 是上緣。金屬邊上亮下暗。
+        rimLayer.startPoint = CGPoint(x: 0.5, y: 1)
+        rimLayer.endPoint = CGPoint(x: 0.5, y: 0)
+        rimLayer.borderWidth = 1
+        rimLayer.borderColor = NSColor(white: 1, alpha: 0.3).cgColor
+        bezelLayer.addSublayer(rimLayer)
+        glassLayer.cornerCurve = .continuous
+        glassLayer.backgroundColor = NSColor(srgbRed: 8.0 / 255, green: 8.0 / 255, blue: 10.0 / 255, alpha: 1).cgColor
+        bezelLayer.addSublayer(glassLayer)
         addSublayer(bezelLayer)
         clipLayer.masksToBounds = true
         clipLayer.cornerCurve = .continuous
@@ -1163,6 +1181,8 @@ class CroppingPreviewLayer: CALayer {
             preview = other.preview
             frameLayer = other.frameLayer
             bezelLayer = other.bezelLayer
+            rimLayer = other.rimLayer
+            glassLayer = other.glassLayer
             clipLayer = other.clipLayer
             appearance = other.appearance
             geometry = other.geometry
@@ -1237,14 +1257,31 @@ class CroppingPreviewLayer: CALayer {
     private func layoutFrame() {
         CATransaction.begin()
         CATransaction.setDisableActions(true)
-        if let gray = appearance.style.gray,
-           let layout = deviceFrameLayout(content: geometry.content, in: bounds) {
+        if let layout = deviceFrameLayout(content: geometry.content, style: appearance.style, in: bounds) {
             let c = appearance.background.rgb
             backgroundColor = NSColor(srgbRed: c.red, green: c.green, blue: c.blue, alpha: 1).cgColor
+            let short = min(layout.screen.width, layout.screen.height)
             bezelLayer.isHidden = false
-            bezelLayer.backgroundColor = NSColor(white: gray, alpha: 1).cgColor
-            bezelLayer.frame = layout.bezel
-            bezelLayer.cornerRadius = layout.bezelRadius
+            bezelLayer.frame = layout.body
+            bezelLayer.cornerRadius = layout.bodyRadius
+            bezelLayer.shadowPath = CGPath(roundedRect: bezelLayer.bounds, cornerWidth: layout.bodyRadius,
+                                           cornerHeight: layout.bodyRadius, transform: nil)
+            // 綠幕背景不畫陰影：陰影會在綠色上留下暗邊，OBS 去背去不乾淨。
+            bezelLayer.shadowOpacity = appearance.background == .green ? 0 : 0.55
+            bezelLayer.shadowRadius = short * 0.035
+            bezelLayer.shadowOffset = CGSize(width: 0, height: -short * 0.015)
+            if let rim = appearance.style.rim {
+                rimLayer.isHidden = false
+                glassLayer.isHidden = false
+                rimLayer.frame = bezelLayer.bounds
+                rimLayer.cornerRadius = layout.bodyRadius
+                rimLayer.colors = [NSColor(white: rim.top, alpha: 1).cgColor, NSColor(white: rim.bottom, alpha: 1).cgColor]
+                glassLayer.frame = layout.glass.offsetBy(dx: -layout.body.minX, dy: -layout.body.minY)
+                glassLayer.cornerRadius = layout.glassRadius
+            } else {
+                rimLayer.isHidden = true
+                glassLayer.isHidden = true
+            }
             clipLayer.frame = layout.screen
             clipLayer.cornerRadius = layout.screenRadius
         } else {
@@ -1546,6 +1583,6 @@ struct PreviewView: NSViewRepresentable {
         (nsView.layer as? CroppingPreviewLayer)?.appearance = appearance
         nsView.onTap = onTap
         // 開外框時視窗比例要包含外框與留白。
-        nsView.videoSize = appearance.style == .off ? geometry.content : deviceFrameOuterSize(content: geometry.content)
+        nsView.videoSize = appearance.style == .off ? geometry.content : deviceFrameOuterSize(content: geometry.content, style: appearance.style)
     }
 }

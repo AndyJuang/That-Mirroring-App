@@ -24,7 +24,7 @@ A native, lightweight macOS application built with Swift and SwiftUI that allows
 - **Presentation Zoom & Spotlight**: Scroll (or pinch) to zoom in around the cursor, up to 4×. Hold the middle mouse button and drag to move around while zoomed. Right-click toggles a spotlight that follows the cursor.
 - **Device Audio**: Device → Play Device Audio (⇧⌘S) plays the phone's sound through your Mac (HDMI audio from a capture card, or USB audio from the iPhone). Off by default.
 - **Keep Mirror Window on Top**: Display → Keep Mirror Window on Top (⇧⌘T) keeps the iPhone, iPad, or capture card window above other windows. Off by default. Android has its own option.
-- **Device Frame and Background**: Display → Device Frame draws a phone frame (black, silver, or white) around the picture. Display → Frame Background sets the color around the frame, including a green screen color (#00B140) for keying in OBS. Off by default. The frame is part of the window, so Meet, Zoom, and OBS window capture show it too.
+- **Device Frame and Background**: Display → Device Frame draws a phone body around the picture: a black glass border with a thin black or silver metal edge and a soft shadow, or Rounded Corners Only, which just rounds the picture like a real screen. Display → Frame Background sets the color around the frame (dark gray by default, plus black, white, and a green screen color #00B140 for keying in OBS). Off by default. The frame is part of the window, so Meet, Zoom, and OBS window capture show it too.
 - **Lock and Sleep Hint**: When the phone stops sending new frames for 5 seconds, or the picture stays fully black for 5 seconds, a hint at the bottom says the phone may be locked or asleep. The hint goes away when a new picture arrives. The hint is part of the window, so window capture shows it too. To keep it away from your audience, turn off Device → Show Lock and Sleep Hint.
 - **Language**: Choose Language in the menu bar. Follow System is the default and uses your Mac's preferred language order. Traditional Chinese and English are saved immediately and apply after you reopen the app.
 
@@ -85,7 +85,7 @@ The script compiles with `swiftc -O`, regenerates the icon, and ad-hoc signs
 - **簡報放大與聚光燈**：滾動滑鼠滾輪（或觸控板捏合）以游標為中心放大，最多 4 倍。放大後按住滾輪鍵拖曳可以移動畫面。按右鍵開關跟著游標移動的聚光燈。
 - **播放手機聲音**：Device → Play Device Audio（⇧⌘S）把手機的聲音從 Mac 播出（擷取卡的 HDMI 聲音，或 iPhone 的 USB 聲音）。預設關閉。
 - **手機投影視窗置頂**：顯示 → 手機投影視窗置頂（⇧⌘T）讓 iPhone、iPad 或擷取卡的視窗保持在其他視窗上面。預設關閉。Android 視窗有自己的置頂選項。
-- **手機外框與背景**：顯示 → 手機外框，在畫面四周畫上手機外框（黑色、銀色或白色）。顯示 → 外框背景，設定外框外面的顏色，包含 OBS 去背用的綠幕色（#00B140）。預設關閉。外框是視窗的一部分，所以 Meet、Zoom、OBS 擷取視窗時也看得到。
+- **手機外框與背景**：顯示 → 手機外框，在畫面四周畫上手機機身：黑色玻璃邊加上一圈黑色或銀色的細金屬邊，還有柔和陰影；也可以選「只有圓角」，只把畫面切成真機的圓角。顯示 → 外框背景，設定外框外面的顏色，預設深灰，另有黑、白和 OBS 去背用的綠幕色（#00B140）。預設關閉。外框是視窗的一部分，所以 Meet、Zoom、OBS 擷取視窗時也看得到。
 - **鎖定與休眠提示**：手機超過 5 秒沒有送來新畫面，或畫面連續 5 秒全黑時，下方會提示手機可能已鎖定或進入休眠。收到新畫面後提示就會消失。提示是視窗的一部分，擷取視窗時觀眾也會看到；不想讓觀眾看到，可以關掉「裝置 → 顯示鎖定與休眠提示」。
 - **語言**：從選單列的「語言」選擇。預設跟隨系統，依 Mac 的偏好語言順序。繁體中文與 English 會立刻儲存，重新開啟後生效。
 

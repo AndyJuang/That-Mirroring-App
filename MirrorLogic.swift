@@ -407,9 +407,11 @@ func pgmFrameSignature(bytes: UnsafeRawBufferPointer, width: Int, height: Int, b
 
 // MARK: - 1.5 手機外框與背景
 
-// 外框顏色。off 代表不畫外框，畫面跟以前一樣撐滿視窗。
+// 外框樣式。off 代表不畫外框，畫面跟以前一樣撐滿視窗。
+// black／silver 是擬真機身：畫面外一圈黑色玻璃邊，最外層一圈細金屬邊。minimal 只把畫面切成真機圓角，不畫機身。
+// 1.5 測試版曾有 white；存著 white 的設定讀回來會變成 off。
 enum DeviceFrameStyle: String, CaseIterable, Identifiable {
-    case off, black, silver, white
+    case off, black, silver, minimal
     static let defaultsKey = "DeviceFrameStyle"
     var id: String { rawValue }
     var title: String {
@@ -417,16 +419,15 @@ enum DeviceFrameStyle: String, CaseIterable, Identifiable {
         case .off: return localizedText("No Frame")
         case .black: return localizedText("Black Frame")
         case .silver: return localizedText("Silver Frame")
-        case .white: return localizedText("White Frame")
+        case .minimal: return localizedText("Rounded Corners Only")
         }
     }
-    // 灰階亮度；off 沒有顏色。
-    var gray: CGFloat? {
+    // 金屬邊的灰階亮度，上緣亮、下緣暗。off 與 minimal 沒有金屬邊。
+    var rim: (top: CGFloat, bottom: CGFloat)? {
         switch self {
-        case .off: return nil
-        case .black: return 0.08
-        case .silver: return 0.78
-        case .white: return 0.96
+        case .off, .minimal: return nil
+        case .black: return (0.36, 0.14)
+        case .silver: return (0.91, 0.59)
         }
     }
     static func stored(in defaults: UserDefaults = .standard) -> DeviceFrameStyle {
@@ -434,7 +435,7 @@ enum DeviceFrameStyle: String, CaseIterable, Identifiable {
     }
 }
 
-// 外框四周的背景。只有開外框時才看得到。green 是 OBS 去背用的綠幕色 #00B140。
+// 外框四周的背景。只有開外框時才看得到。預設深灰，手機不會像放在黑盒子裡。green 是 OBS 去背用的綠幕色 #00B140。
 enum FrameBackground: String, CaseIterable, Identifiable {
     case black, gray, white, green
     static let defaultsKey = "FrameBackground"
@@ -450,53 +451,68 @@ enum FrameBackground: String, CaseIterable, Identifiable {
     var rgb: (red: CGFloat, green: CGFloat, blue: CGFloat) {
         switch self {
         case .black: return (0, 0, 0)
-        case .gray: return (0.2, 0.2, 0.2)
+        case .gray: return (40.0 / 255, 40.0 / 255, 44.0 / 255)
         case .white: return (1, 1, 1)
         case .green: return (0, 177.0 / 255, 64.0 / 255)
         }
     }
     static func stored(in defaults: UserDefaults = .standard) -> FrameBackground {
-        defaults.string(forKey: defaultsKey).flatMap(FrameBackground.init(rawValue:)) ?? .black
+        defaults.string(forKey: defaultsKey).flatMap(FrameBackground.init(rawValue:)) ?? .gray
     }
 }
 
-// 外框厚度、外框外的留白、畫面圓角，都用畫面短邊的比例表示，視窗大小改變時比例不變。
-let deviceFrameBezelRatio: CGFloat = 0.045
-let deviceFramePaddingRatio: CGFloat = 0.07
+// 黑色玻璃邊、金屬邊、外框外的留白，都用畫面短邊的比例表示，視窗大小改變時比例不變。
+let deviceFrameGlassRatio: CGFloat = 0.028
+let deviceFrameRimRatio: CGFloat = 0.012
+// 留白要放得下外框下方的陰影。
+let deviceFramePaddingRatio: CGFloat = 0.06
 
-// iPhone 長寬比約 2.2，圓角大；iPad 長寬比約 1.4，圓角小。擷取卡的 16:9 內容也算手機比例以外的情況。
+// 畫面外到機身外緣的厚度（比例）。minimal 沒有機身，是 0。
+func deviceFrameBodyRatio(_ style: DeviceFrameStyle) -> CGFloat {
+    style.rim == nil ? 0 : deviceFrameGlassRatio + deviceFrameRimRatio
+}
+
+// iPhone 長寬比約 2.2，圓角接近真機（約 55pt／393pt）；iPad 長寬比約 1.4，圓角小。擷取卡的 16:9 內容也算手機比例以外的情況。
 func deviceFrameScreenRadiusRatio(content: CGSize) -> CGFloat {
     let long = max(content.width, content.height), short = min(content.width, content.height)
     guard short > 0 else { return 0 }
-    return long / short >= 1.9 ? 0.12 : 0.04
+    return long / short >= 1.9 ? 0.145 : 0.04
 }
 
-// 開外框時視窗要用的比例：畫面加上兩側外框與留白。
-func deviceFrameOuterSize(content: CGSize) -> CGSize {
+// 開外框時視窗要用的比例：畫面加上兩側機身與留白。off 時就是畫面本身。
+func deviceFrameOuterSize(content: CGSize, style: DeviceFrameStyle) -> CGSize {
     guard content.width > 0, content.height > 0 else { return .zero }
-    let edge = min(content.width, content.height) * (deviceFrameBezelRatio + deviceFramePaddingRatio)
+    guard style != .off else { return content }
+    let edge = min(content.width, content.height) * (deviceFrameBodyRatio(style) + deviceFramePaddingRatio)
     return CGSize(width: content.width + edge * 2, height: content.height + edge * 2)
 }
 
+// screen：畫面；glass：黑色玻璃邊的外緣；body：機身外緣（金屬邊外緣）。minimal 三者相同。
 struct DeviceFrameLayout: Equatable {
     var screen: CGRect
-    var bezel: CGRect
+    var glass: CGRect
+    var body: CGRect
     var screenRadius: CGFloat
-    var bezelRadius: CGFloat
+    var glassRadius: CGFloat
+    var bodyRadius: CGFloat
 }
 
-// 把「畫面＋外框＋留白」等比放進 bounds 正中央，回傳畫面與外框的位置。
-func deviceFrameLayout(content: CGSize, in bounds: CGRect) -> DeviceFrameLayout? {
-    let outer = deviceFrameOuterSize(content: content)
+// 把「畫面＋機身＋留白」等比放進 bounds 正中央，回傳各層位置。圓角同心：外層半徑＝內層半徑＋厚度。
+func deviceFrameLayout(content: CGSize, style: DeviceFrameStyle, in bounds: CGRect) -> DeviceFrameLayout? {
+    guard style != .off else { return nil }
+    let outer = deviceFrameOuterSize(content: content, style: style)
     guard outer.width > 0, outer.height > 0, bounds.width > 0, bounds.height > 0 else { return nil }
     let k = min(bounds.width / outer.width, bounds.height / outer.height)
     let w = content.width * k, h = content.height * k
     let screen = CGRect(x: bounds.midX - w / 2, y: bounds.midY - h / 2, width: w, height: h)
     let short = min(w, h)
-    let bezel = short * deviceFrameBezelRatio
     let radius = short * deviceFrameScreenRadiusRatio(content: content)
-    return DeviceFrameLayout(screen: screen, bezel: screen.insetBy(dx: -bezel, dy: -bezel),
-                             screenRadius: radius, bezelRadius: radius + bezel)
+    let glass = style.rim == nil ? 0 : short * deviceFrameGlassRatio
+    let body = short * deviceFrameBodyRatio(style)
+    return DeviceFrameLayout(screen: screen,
+                             glass: screen.insetBy(dx: -glass, dy: -glass),
+                             body: screen.insetBy(dx: -body, dy: -body),
+                             screenRadius: radius, glassRadius: radius + glass, bodyRadius: radius + body)
 }
 
 // MARK: - 1.5 手機鎖定或休眠提示
@@ -562,5 +578,5 @@ let mirrorWindowOnTopKey = "MirrorWindowOnTop"
 
 struct FrameAppearance: Equatable {
     var style: DeviceFrameStyle = .off
-    var background: FrameBackground = .black
+    var background: FrameBackground = .gray
 }

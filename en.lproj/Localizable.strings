@@ -90,9 +90,9 @@
 "No Frame" = "No Frame";
 "Black Frame" = "Black Frame";
 "Silver Frame" = "Silver Frame";
-"White Frame" = "White Frame";
+"Rounded Corners Only" = "Rounded Corners Only";
 "Black Background" = "Black Background";
-"Gray Background" = "Gray Background";
+"Gray Background" = "Dark Gray Background";
 "White Background" = "White Background";
 "Green Screen Background" = "Green Screen Background";
 "No new picture. The phone may be locked or asleep. Unlock it to continue." = "No new picture. The phone may be locked or asleep. Unlock it to continue.";
