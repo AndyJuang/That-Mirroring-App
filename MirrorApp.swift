@@ -15,7 +15,7 @@ struct ThatMirroringApp: App {
     @AppStorage("AutoCropBlackBars") private var autoCropBlackBars: Bool = true
     @AppStorage(mirrorWindowOnTopKey) private var mirrorWindowOnTop: Bool = false
     @AppStorage(DeviceFrameStyle.defaultsKey) private var deviceFrame: DeviceFrameStyle = .off
-    @AppStorage(FrameBackground.defaultsKey) private var frameBackground: FrameBackground = .gray
+    @AppStorage(FrameBackground.defaultsKey) private var frameBackground: FrameBackground = .transparent
     @AppStorage(mirrorSignalHintKey) private var showLockHint: Bool = true
     @State private var appLanguage = AppLanguageSetting.stored()
     
@@ -266,14 +266,19 @@ struct ContentView: View {
     @AppStorage("SelectedAnimation") private var selectedAnimation: AnimationType = .cursor
     @AppStorage(mirrorWindowOnTopKey) private var mirrorWindowOnTop: Bool = false
     @AppStorage(DeviceFrameStyle.defaultsKey) private var deviceFrame: DeviceFrameStyle = .off
-    @AppStorage(FrameBackground.defaultsKey) private var frameBackground: FrameBackground = .gray
+    @AppStorage(FrameBackground.defaultsKey) private var frameBackground: FrameBackground = .transparent
     @ViewState private var taps: [TapData] = []
     @ViewState private var showAudioHint = false
     @ViewState private var audioHintToken = UUID()
     
+    // 開外框、背景選透明、而且正在顯示手機畫面時，視窗變透明，只剩手機浮在桌面上。
+    private var transparentWindow: Bool {
+        deviceFrame != .off && frameBackground == .transparent && captureManager.hasDevice && !androidManager.showSetup
+    }
+
     var body: some View {
         ZStack {
-            Color.black.edgesIgnoringSafeArea(.all)
+            (transparentWindow ? Color.clear : Color.black).edgesIgnoringSafeArea(.all)
             
             if androidManager.showSetup {
                 AndroidSetupView(manager: androidManager)
@@ -350,26 +355,29 @@ struct ContentView: View {
             }
         }
         .frame(minWidth: 200, minHeight: 200)
-        .background(WindowLevelSetter(onTop: mirrorWindowOnTop))
+        .background(WindowLevelSetter(onTop: mirrorWindowOnTop, transparent: transparentWindow))
         .onChange(of: androidManager.showSetup) { _, showingAndroid in
             captureManager.isSuspendedForAndroid = showingAndroid
         }
     }
 }
 
-// 依設定把鏡像視窗設成置頂（floating）或一般層級。放在 ContentView 背景，
+// 依設定把鏡像視窗設成置頂（floating）或一般層級，並切換透明視窗。放在 ContentView 背景，
 // 所以沒接手機、Android 設定畫面時也一樣套用。
 struct WindowLevelSetter: NSViewRepresentable {
     let onTop: Bool
+    var transparent = false
 
     func makeNSView(context: Context) -> WindowLevelView {
         let view = WindowLevelView()
         view.onTop = onTop
+        view.transparent = transparent
         return view
     }
 
     func updateNSView(_ nsView: WindowLevelView, context: Context) {
         nsView.onTop = onTop
+        nsView.transparent = transparent
     }
 }
 
@@ -377,15 +385,53 @@ final class WindowLevelView: NSView {
     var onTop = false {
         didSet { if onTop != oldValue { apply() } }
     }
+    // 透明視窗：沒有視窗底色與視窗陰影（陰影由手機機身自己畫），紅黃綠按鈕只在滑鼠在視窗範圍內時出現。
+    // 用計時器比對游標位置，不用 tracking area：游標在透明像素上時，滑鼠事件可能送到下面的視窗。
+    var transparent = false {
+        didSet { if transparent != oldValue { apply() } }
+    }
+    private var hoverTimer: Timer?
+
+    // 只是背景，不接收點擊。
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
 
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
         apply()
     }
 
+    deinit { hoverTimer?.invalidate() }
+
     private func apply() {
-        guard let window else { return }
+        guard let window else {
+            hoverTimer?.invalidate()
+            hoverTimer = nil
+            return
+        }
         window.level = onTop ? .floating : .normal
+        window.isOpaque = !transparent
+        // 透明時留極淡的底色（alpha 2/255，肉眼看不出來）：完全透明的像素會讓點擊穿透，視窗邊緣就拉不動、改不了大小。
+        window.backgroundColor = transparent ? NSColor(white: 0, alpha: 2.0 / 255) : .windowBackgroundColor
+        window.hasShadow = !transparent
+        if transparent, hoverTimer == nil {
+            let timer = Timer(timeInterval: 0.15, repeats: true) { [weak self] _ in self?.updateButtons() }
+            RunLoop.main.add(timer, forMode: .common)
+            hoverTimer = timer
+        } else if !transparent {
+            hoverTimer?.invalidate()
+            hoverTimer = nil
+        }
+        updateButtons()
+    }
+
+    // 用 isHidden 而不是透明度：隱藏的按鈕不會接到點擊，點擊會照常拿來拖曳視窗。
+    private func updateButtons() {
+        guard let window else { return }
+        let hovering = window.frame.contains(NSEvent.mouseLocation)
+        let hide = transparent && !hovering
+        for kind in [NSWindow.ButtonType.closeButton, .miniaturizeButton, .zoomButton] {
+            if let button = window.standardWindowButton(kind), button.isHidden != hide { button.isHidden = hide }
+        }
     }
 }
 
@@ -1100,6 +1146,9 @@ class CroppingPreviewLayer: CALayer {
     private(set) var bezelLayer = CALayer()
     private(set) var rimLayer = CAGradientLayer()
     private(set) var glassLayer = CALayer()
+    // 側邊按鍵只畫機身外突出的部分；動態島疊在畫面最上層，不跟著放大移動。
+    private(set) var buttonsLayer = CAShapeLayer()
+    private(set) var islandLayer = CALayer()
     private(set) var clipLayer = CALayer()
     var appearance = FrameAppearance() {
         didSet {
@@ -1143,7 +1192,10 @@ class CroppingPreviewLayer: CALayer {
         glassLayer.cornerCurve = .continuous
         glassLayer.backgroundColor = NSColor(srgbRed: 8.0 / 255, green: 8.0 / 255, blue: 10.0 / 255, alpha: 1).cgColor
         bezelLayer.addSublayer(glassLayer)
+        buttonsLayer.isHidden = true
         addSublayer(bezelLayer)
+        // 按鍵放在機身上面：放在下面會被機身的陰影蓋住，黑色機身時幾乎看不見。
+        addSublayer(buttonsLayer)
         clipLayer.masksToBounds = true
         clipLayer.cornerCurve = .continuous
         clipLayer.backgroundColor = NSColor.black.cgColor
@@ -1153,6 +1205,9 @@ class CroppingPreviewLayer: CALayer {
         frameLayer.contentsGravity = .resize
         frameLayer.actions = ["contents": NSNull()]
         clipLayer.addSublayer(frameLayer)
+        islandLayer.isHidden = true
+        islandLayer.backgroundColor = NSColor.black.cgColor
+        clipLayer.addSublayer(islandLayer)
     }
 
     // 只在 main 上呼叫。
@@ -1183,6 +1238,8 @@ class CroppingPreviewLayer: CALayer {
             bezelLayer = other.bezelLayer
             rimLayer = other.rimLayer
             glassLayer = other.glassLayer
+            buttonsLayer = other.buttonsLayer
+            islandLayer = other.islandLayer
             clipLayer = other.clipLayer
             appearance = other.appearance
             geometry = other.geometry
@@ -1257,9 +1314,11 @@ class CroppingPreviewLayer: CALayer {
     private func layoutFrame() {
         CATransaction.begin()
         CATransaction.setDisableActions(true)
+        let backdrop = appearance.background.rgb.map {
+            NSColor(srgbRed: $0.red, green: $0.green, blue: $0.blue, alpha: 1).cgColor
+        } ?? NSColor.clear.cgColor
         if let layout = deviceFrameLayout(content: geometry.content, style: appearance.style, in: bounds) {
-            let c = appearance.background.rgb
-            backgroundColor = NSColor(srgbRed: c.red, green: c.green, blue: c.blue, alpha: 1).cgColor
+            backgroundColor = backdrop
             let short = min(layout.screen.width, layout.screen.height)
             bezelLayer.isHidden = false
             bezelLayer.frame = layout.body
@@ -1278,21 +1337,34 @@ class CroppingPreviewLayer: CALayer {
                 rimLayer.colors = [NSColor(white: rim.top, alpha: 1).cgColor, NSColor(white: rim.bottom, alpha: 1).cgColor]
                 glassLayer.frame = layout.glass.offsetBy(dx: -layout.body.minX, dy: -layout.body.minY)
                 glassLayer.cornerRadius = layout.glassRadius
+                let path = CGMutablePath()
+                for button in deviceFrameButtons(layout: layout, content: geometry.content, style: appearance.style) {
+                    let r = min(button.width, button.height) / 2
+                    path.addRoundedRect(in: button, cornerWidth: r, cornerHeight: r)
+                }
+                buttonsLayer.path = path
+                buttonsLayer.fillColor = NSColor(white: (rim.top + rim.bottom) / 2, alpha: 1).cgColor
+                buttonsLayer.isHidden = path.isEmpty
             } else {
                 rimLayer.isHidden = true
                 glassLayer.isHidden = true
+                buttonsLayer.isHidden = true
             }
             clipLayer.frame = layout.screen
             clipLayer.cornerRadius = layout.screenRadius
+            if let island = deviceFrameIsland(screenSize: layout.screen.size, content: geometry.content) {
+                islandLayer.isHidden = false
+                islandLayer.frame = island
+                islandLayer.cornerRadius = island.height / 2
+            } else {
+                islandLayer.isHidden = true
+            }
         } else {
             // 開外框但還不知道畫面尺寸（剛連線、黑邊偵測中）時保留背景色，綠幕去背不會閃黑。
-            if appearance.style != .off {
-                let c = appearance.background.rgb
-                backgroundColor = NSColor(srgbRed: c.red, green: c.green, blue: c.blue, alpha: 1).cgColor
-            } else {
-                backgroundColor = NSColor.black.cgColor
-            }
+            backgroundColor = appearance.style != .off ? backdrop : NSColor.black.cgColor
             bezelLayer.isHidden = true
+            buttonsLayer.isHidden = true
+            islandLayer.isHidden = true
             clipLayer.frame = bounds
             clipLayer.cornerRadius = 0
         }

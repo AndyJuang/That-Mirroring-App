@@ -435,29 +435,29 @@ enum DeviceFrameStyle: String, CaseIterable, Identifiable {
     }
 }
 
-// 外框四周的背景。只有開外框時才看得到。預設深灰，手機不會像放在黑盒子裡。green 是 OBS 去背用的綠幕色 #00B140。
+// 外框四周的背景。只有開外框時才有作用。
+// transparent：視窗透明，只剩手機浮在桌面上（同 Bezel）。視窗擷取（Meet 等）時透明處通常會變黑。
+// green：OBS 去背用的綠幕色 #00B140，視窗不透明。
+// 1.5 測試版曾有 black／gray／white；存著這些值的設定讀回來會變成 transparent。
 enum FrameBackground: String, CaseIterable, Identifiable {
-    case black, gray, white, green
+    case transparent, green
     static let defaultsKey = "FrameBackground"
     var id: String { rawValue }
     var title: String {
         switch self {
-        case .black: return localizedText("Black Background")
-        case .gray: return localizedText("Gray Background")
-        case .white: return localizedText("White Background")
+        case .transparent: return localizedText("Transparent Background")
         case .green: return localizedText("Green Screen Background")
         }
     }
-    var rgb: (red: CGFloat, green: CGFloat, blue: CGFloat) {
+    // nil 代表透明。
+    var rgb: (red: CGFloat, green: CGFloat, blue: CGFloat)? {
         switch self {
-        case .black: return (0, 0, 0)
-        case .gray: return (40.0 / 255, 40.0 / 255, 44.0 / 255)
-        case .white: return (1, 1, 1)
+        case .transparent: return nil
         case .green: return (0, 177.0 / 255, 64.0 / 255)
         }
     }
     static func stored(in defaults: UserDefaults = .standard) -> FrameBackground {
-        defaults.string(forKey: defaultsKey).flatMap(FrameBackground.init(rawValue:)) ?? .gray
+        defaults.string(forKey: defaultsKey).flatMap(FrameBackground.init(rawValue:)) ?? .transparent
     }
 }
 
@@ -513,6 +513,53 @@ func deviceFrameLayout(content: CGSize, style: DeviceFrameStyle, in bounds: CGRe
                              glass: screen.insetBy(dx: -glass, dy: -glass),
                              body: screen.insetBy(dx: -body, dy: -body),
                              screenRadius: radius, glassRadius: radius + glass, bodyRadius: radius + body)
+}
+
+// 長寬比約 2.2 的是 iPhone 這類有動態島、側邊按鍵的手機；iPad 與擷取卡的 16:9 不算。
+func deviceFrameIsPhone(content: CGSize) -> Bool {
+    let long = max(content.width, content.height), short = min(content.width, content.height)
+    return short > 0 && long / short >= 1.9
+}
+
+// 動態島：只畫在直式 iPhone 畫面頂端正中央，尺寸依 iPhone 15 Pro（393pt 寬：126×37pt，距頂 11pt）。
+// 回傳畫面內的座標（以畫面左下角為原點，跟 CALayer 一樣）。橫式不畫：不知道手機往哪邊轉。
+func deviceFrameIsland(screenSize: CGSize, content: CGSize) -> CGRect? {
+    guard deviceFrameIsPhone(content: content), content.height > content.width,
+          screenSize.width > 0, screenSize.height > 0 else { return nil }
+    let w = screenSize.width
+    let size = CGSize(width: w * 126 / 393, height: w * 37 / 393)
+    return CGRect(x: (w - size.width) / 2, y: screenSize.height - w * 11 / 393 - size.height,
+                  width: size.width, height: size.height)
+}
+
+// 側邊按鍵：直式時左邊是動作鍵與音量鍵、右邊是電源鍵；位置以機身長邊由上往下的比例表示。
+// 橫式時假設手機頂端朝左：左側按鍵到下緣、右側按鍵到上緣。只有擬真機身（有金屬邊）的 iPhone 才畫。
+let deviceFrameButtonSpecs: [(leftSide: Bool, from: CGFloat, length: CGFloat)] = [
+    (true, 0.17, 0.035), (true, 0.235, 0.06), (true, 0.31, 0.06), (false, 0.26, 0.10),
+]
+let deviceFrameButtonRatio: CGFloat = 0.008
+
+func deviceFrameButtons(layout: DeviceFrameLayout, content: CGSize, style: DeviceFrameStyle) -> [CGRect] {
+    guard style.rim != nil, deviceFrameIsPhone(content: content) else { return [] }
+    let body = layout.body
+    let short = min(layout.screen.width, layout.screen.height)
+    let out = short * deviceFrameButtonRatio
+    // 按鍵往機身內多伸一點點，跟金屬邊接起來，不留縫。
+    let depth = out + short * 0.002
+    let portrait = content.height > content.width
+    return deviceFrameButtonSpecs.map { spec in
+        if portrait {
+            let length = body.height * spec.length
+            let y = body.maxY - body.height * spec.from - length
+            let x = spec.leftSide ? body.minX - out : body.maxX - depth + out
+            return CGRect(x: x, y: y, width: depth, height: length)
+        } else {
+            let length = body.width * spec.length
+            let x = body.minX + body.width * spec.from
+            let y = spec.leftSide ? body.minY - out : body.maxY - depth + out
+            return CGRect(x: x, y: y, width: length, height: depth)
+        }
+    }
 }
 
 // MARK: - 1.5 手機鎖定或休眠提示
@@ -578,5 +625,5 @@ let mirrorWindowOnTopKey = "MirrorWindowOnTop"
 
 struct FrameAppearance: Equatable {
     var style: DeviceFrameStyle = .off
-    var background: FrameBackground = .gray
+    var background: FrameBackground = .transparent
 }

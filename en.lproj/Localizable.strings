@@ -91,9 +91,7 @@
 "Black Frame" = "Black Frame";
 "Silver Frame" = "Silver Frame";
 "Rounded Corners Only" = "Rounded Corners Only";
-"Black Background" = "Black Background";
-"Gray Background" = "Dark Gray Background";
-"White Background" = "White Background";
+"Transparent Background" = "Transparent (Float on Desktop)";
 "Green Screen Background" = "Green Screen Background";
 "No new picture. The phone may be locked or asleep. Unlock it to continue." = "No new picture. The phone may be locked or asleep. Unlock it to continue.";
 "Show Lock and Sleep Hint" = "Show Lock and Sleep Hint";
