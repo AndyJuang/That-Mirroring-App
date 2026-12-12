@@ -84,3 +84,14 @@
 "Android mirroring stopped. Check the cable, USB debugging, and permission, then connect again." = "Android mirroring stopped. Check the cable, USB debugging, and permission, then connect again.";
 "Can't start Android mirroring. Download That Mirroring again." = "Can't start Android mirroring. Download That Mirroring again.";
 "1) Use a data cable, not a charge-only cable.\n2) On the phone, open Settings > About phone and tap Build number 7 times.\n3) Open Settings > System > Developer options and turn on USB debugging.\n4) When asked, select Always allow from this computer, then tap Allow." = "1) Use a data cable, not a charge-only cable.\n2) On the phone, open Settings > About phone and tap Build number 7 times.\n3) Open Settings > System > Developer options and turn on USB debugging.\n4) When asked, select Always allow from this computer, then tap Allow.";
+"Keep Mirror Window on Top" = "Keep Mirror Window on Top";
+"Device Frame" = "Device Frame";
+"Frame Background" = "Frame Background";
+"No Frame" = "No Frame";
+"Black Frame" = "Black Frame";
+"Silver Frame" = "Silver Frame";
+"Rounded Corners Only" = "Rounded Corners Only";
+"Transparent Background" = "Transparent (Float on Desktop)";
+"Green Screen Background" = "Green Screen Background";
+"No new picture. The phone may be locked or asleep. Unlock it to continue." = "No new picture. The phone may be locked or asleep. Unlock it to continue.";
+"Show Lock and Sleep Hint" = "Show Lock and Sleep Hint";

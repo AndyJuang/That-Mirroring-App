@@ -404,3 +404,226 @@ func pgmFrameSignature(bytes: UnsafeRawBufferPointer, width: Int, height: Int, b
     }
     return hash
 }
+
+// MARK: - 1.5 手機外框與背景
+
+// 外框樣式。off 代表不畫外框，畫面跟以前一樣撐滿視窗。
+// black／silver 是擬真機身：畫面外一圈黑色玻璃邊，最外層一圈細金屬邊。minimal 只把畫面切成真機圓角，不畫機身。
+// 1.5 測試版曾有 white；存著 white 的設定讀回來會變成 off。
+enum DeviceFrameStyle: String, CaseIterable, Identifiable {
+    case off, black, silver, minimal
+    static let defaultsKey = "DeviceFrameStyle"
+    var id: String { rawValue }
+    var title: String {
+        switch self {
+        case .off: return localizedText("No Frame")
+        case .black: return localizedText("Black Frame")
+        case .silver: return localizedText("Silver Frame")
+        case .minimal: return localizedText("Rounded Corners Only")
+        }
+    }
+    // 金屬邊的灰階亮度，上緣亮、下緣暗。off 與 minimal 沒有金屬邊。
+    var rim: (top: CGFloat, bottom: CGFloat)? {
+        switch self {
+        case .off, .minimal: return nil
+        case .black: return (0.36, 0.14)
+        case .silver: return (0.91, 0.59)
+        }
+    }
+    static func stored(in defaults: UserDefaults = .standard) -> DeviceFrameStyle {
+        defaults.string(forKey: defaultsKey).flatMap(DeviceFrameStyle.init(rawValue:)) ?? .off
+    }
+}
+
+// 外框四周的背景。只有開外框時才有作用。
+// transparent：視窗透明，只剩手機浮在桌面上（同 Bezel）。視窗擷取（Meet 等）時透明處通常會變黑。
+// green：OBS 去背用的綠幕色 #00B140，視窗不透明。
+// 1.5 測試版曾有 black／gray／white；存著這些值的設定讀回來會變成 transparent。
+enum FrameBackground: String, CaseIterable, Identifiable {
+    case transparent, green
+    static let defaultsKey = "FrameBackground"
+    var id: String { rawValue }
+    var title: String {
+        switch self {
+        case .transparent: return localizedText("Transparent Background")
+        case .green: return localizedText("Green Screen Background")
+        }
+    }
+    // nil 代表透明。
+    var rgb: (red: CGFloat, green: CGFloat, blue: CGFloat)? {
+        switch self {
+        case .transparent: return nil
+        case .green: return (0, 177.0 / 255, 64.0 / 255)
+        }
+    }
+    static func stored(in defaults: UserDefaults = .standard) -> FrameBackground {
+        defaults.string(forKey: defaultsKey).flatMap(FrameBackground.init(rawValue:)) ?? .transparent
+    }
+}
+
+// 黑色玻璃邊、金屬邊、外框外的留白，都用畫面短邊的比例表示，視窗大小改變時比例不變。
+let deviceFrameGlassRatio: CGFloat = 0.028
+let deviceFrameRimRatio: CGFloat = 0.012
+// 留白要放得下外框下方的陰影。
+let deviceFramePaddingRatio: CGFloat = 0.06
+
+// 畫面外到機身外緣的厚度（比例）。minimal 沒有機身，是 0。
+func deviceFrameBodyRatio(_ style: DeviceFrameStyle) -> CGFloat {
+    style.rim == nil ? 0 : deviceFrameGlassRatio + deviceFrameRimRatio
+}
+
+// iPhone 長寬比約 2.2，圓角接近真機（約 55pt／393pt）；iPad 長寬比約 1.4，圓角小。擷取卡的 16:9 內容也算手機比例以外的情況。
+func deviceFrameScreenRadiusRatio(content: CGSize) -> CGFloat {
+    let long = max(content.width, content.height), short = min(content.width, content.height)
+    guard short > 0 else { return 0 }
+    return long / short >= 1.9 ? 0.145 : 0.04
+}
+
+// 開外框時視窗要用的比例：畫面加上兩側機身與留白。off 時就是畫面本身。
+func deviceFrameOuterSize(content: CGSize, style: DeviceFrameStyle) -> CGSize {
+    guard content.width > 0, content.height > 0 else { return .zero }
+    guard style != .off else { return content }
+    let edge = min(content.width, content.height) * (deviceFrameBodyRatio(style) + deviceFramePaddingRatio)
+    return CGSize(width: content.width + edge * 2, height: content.height + edge * 2)
+}
+
+// screen：畫面；glass：黑色玻璃邊的外緣；body：機身外緣（金屬邊外緣）。minimal 三者相同。
+struct DeviceFrameLayout: Equatable {
+    var screen: CGRect
+    var glass: CGRect
+    var body: CGRect
+    var screenRadius: CGFloat
+    var glassRadius: CGFloat
+    var bodyRadius: CGFloat
+}
+
+// 把「畫面＋機身＋留白」等比放進 bounds 正中央，回傳各層位置。圓角同心：外層半徑＝內層半徑＋厚度。
+func deviceFrameLayout(content: CGSize, style: DeviceFrameStyle, in bounds: CGRect) -> DeviceFrameLayout? {
+    guard style != .off else { return nil }
+    let outer = deviceFrameOuterSize(content: content, style: style)
+    guard outer.width > 0, outer.height > 0, bounds.width > 0, bounds.height > 0 else { return nil }
+    let k = min(bounds.width / outer.width, bounds.height / outer.height)
+    let w = content.width * k, h = content.height * k
+    let screen = CGRect(x: bounds.midX - w / 2, y: bounds.midY - h / 2, width: w, height: h)
+    let short = min(w, h)
+    let radius = short * deviceFrameScreenRadiusRatio(content: content)
+    let glass = style.rim == nil ? 0 : short * deviceFrameGlassRatio
+    let body = short * deviceFrameBodyRatio(style)
+    return DeviceFrameLayout(screen: screen,
+                             glass: screen.insetBy(dx: -glass, dy: -glass),
+                             body: screen.insetBy(dx: -body, dy: -body),
+                             screenRadius: radius, glassRadius: radius + glass, bodyRadius: radius + body)
+}
+
+// 長寬比約 2.2 的是 iPhone 這類有動態島、側邊按鍵的手機；iPad 與擷取卡的 16:9 不算。
+func deviceFrameIsPhone(content: CGSize) -> Bool {
+    let long = max(content.width, content.height), short = min(content.width, content.height)
+    return short > 0 && long / short >= 1.9
+}
+
+// 動態島：只畫在直式 iPhone 畫面頂端正中央，尺寸依 iPhone 15 Pro（393pt 寬：126×37pt，距頂 11pt）。
+// 回傳畫面內的座標（以畫面左下角為原點，跟 CALayer 一樣）。橫式不畫：不知道手機往哪邊轉。
+func deviceFrameIsland(screenSize: CGSize, content: CGSize) -> CGRect? {
+    guard deviceFrameIsPhone(content: content), content.height > content.width,
+          screenSize.width > 0, screenSize.height > 0 else { return nil }
+    let w = screenSize.width
+    let size = CGSize(width: w * 126 / 393, height: w * 37 / 393)
+    return CGRect(x: (w - size.width) / 2, y: screenSize.height - w * 11 / 393 - size.height,
+                  width: size.width, height: size.height)
+}
+
+// 側邊按鍵：直式時左邊是動作鍵與音量鍵、右邊是電源鍵；位置以機身長邊由上往下的比例表示。
+// 橫式時假設手機頂端朝左：左側按鍵到下緣、右側按鍵到上緣。只有擬真機身（有金屬邊）的 iPhone 才畫。
+let deviceFrameButtonSpecs: [(leftSide: Bool, from: CGFloat, length: CGFloat)] = [
+    (true, 0.17, 0.035), (true, 0.235, 0.06), (true, 0.31, 0.06), (false, 0.26, 0.10),
+]
+let deviceFrameButtonRatio: CGFloat = 0.008
+
+func deviceFrameButtons(layout: DeviceFrameLayout, content: CGSize, style: DeviceFrameStyle) -> [CGRect] {
+    guard style.rim != nil, deviceFrameIsPhone(content: content) else { return [] }
+    let body = layout.body
+    let short = min(layout.screen.width, layout.screen.height)
+    let out = short * deviceFrameButtonRatio
+    // 按鍵往機身內多伸一點點，跟金屬邊接起來，不留縫。
+    let depth = out + short * 0.002
+    let portrait = content.height > content.width
+    return deviceFrameButtonSpecs.map { spec in
+        if portrait {
+            let length = body.height * spec.length
+            let y = body.maxY - body.height * spec.from - length
+            let x = spec.leftSide ? body.minX - out : body.maxX - depth + out
+            return CGRect(x: x, y: y, width: depth, height: length)
+        } else {
+            let length = body.width * spec.length
+            let x = body.minX + body.width * spec.from
+            let y = spec.leftSide ? body.minY - out : body.maxY - depth + out
+            return CGRect(x: x, y: y, width: length, height: depth)
+        }
+    }
+}
+
+// MARK: - 1.5 手機鎖定或休眠提示
+
+// 超過這麼久沒有收到影格，或畫面一直是全黑，就顯示提示。實機的門檻還沒驗收。
+let mirrorStoppedHintDelay: TimeInterval = 5
+let mirrorDarkHintDelay: TimeInterval = 5
+// 全黑的門檻比黑邊偵測（40）低很多：iOS 深色模式的底色 #1C1C1E 是 28，不能算成休眠。
+let mirrorDarkThreshold: UInt8 = 12
+// 重新設定後的這段時間內，舊裝置還在路上的影格不算數，避免把它當成新裝置的第一張畫面。
+let mirrorSignalSettleTime: TimeInterval = 0.3
+let mirrorSignalHintKey = "ShowLockHint"
+
+// 時間用 CACurrentMediaTime 這類單調遞增的秒數，由呼叫端傳入。
+struct MirrorSignalWatch: Equatable {
+    var lastFrame: TimeInterval?
+    var darkSince: TimeInterval?
+    var ignoreBefore: TimeInterval = 0
+
+    init(resetAt time: TimeInterval? = nil) {
+        if let time { ignoreBefore = time + mirrorSignalSettleTime }
+    }
+
+    // dark 為 nil 代表這張沒有檢查亮度，維持原本的判斷。
+    mutating func noteFrame(at time: TimeInterval, dark: Bool?) {
+        guard time >= ignoreBefore else { return }
+        lastFrame = time
+        guard let dark else { return }
+        darkSince = dark ? (darkSince ?? time) : nil
+    }
+
+    // 還沒收到任何影格時不提示：那是連線問題，由連線畫面處理。
+    func showsHint(now: TimeInterval) -> Bool {
+        guard let lastFrame else { return false }
+        if now - lastFrame > mirrorStoppedHintDelay { return true }
+        if let darkSince, now - darkSince > mirrorDarkHintDelay { return true }
+        return false
+    }
+}
+
+// BGRA 影格是否整張都暗。抽樣 32×32 個點，任一點最亮通道超過門檻就算有內容。
+// 寬高或緩衝不足時回傳 nil（不判斷）。
+func frameLooksDark(bytes: UnsafeRawBufferPointer, width: Int, height: Int, bytesPerRow: Int, threshold: UInt8 = mirrorDarkThreshold) -> Bool? {
+    guard width > 0, height > 0, bytesPerRow >= width * 4 else { return nil }
+    let needed = (height - 1) * bytesPerRow + width * 4
+    guard bytes.count >= needed else { return nil }
+    let samples = 32
+    for row in 0..<samples {
+        let y = (row * 2 + 1) * height / (samples * 2)
+        for column in 0..<samples {
+            let x = (column * 2 + 1) * width / (samples * 2)
+            let offset = y * bytesPerRow + x * 4
+            if max(bytes[offset], bytes[offset + 1], bytes[offset + 2]) > threshold { return false }
+        }
+    }
+    return true
+}
+
+// MARK: - 1.5 鏡像視窗置頂
+
+// 只影響 iPhone／iPad／擷取卡的鏡像視窗。Android 的置頂存在 AndroidWindowOptions。
+let mirrorWindowOnTopKey = "MirrorWindowOnTop"
+
+struct FrameAppearance: Equatable {
+    var style: DeviceFrameStyle = .off
+    var background: FrameBackground = .transparent
+}
